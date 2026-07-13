@@ -18,10 +18,14 @@ import {
 } from "firebase/firestore";
 
 import UploadZone from "@/components/upload/UploadZone";
+import HistorySidebar from "@/components/history/HistorySidebar";
+import HistoryDetail from "@/components/history/HistoryDetail";
 import { useAuth } from "@/context/AuthContext";
 import { useUpload } from "@/hooks/useUpload";
 import { db } from "@/lib/firebase/client";
 import type { ImageGenerationModel } from "@/types/generation";
+import { getGenerationHistory } from "@/services/firestore/history";
+import type { GenerationHistoryItem } from "@/types/history";
 
 interface DetectionResult {
   isAi: boolean;
@@ -88,11 +92,78 @@ export default function DashboardPage() {
   const [copySuccess, setCopySuccess] =
     useState(false);
 
+  // History sidebar states
+  const [historyItems, setHistoryItems] =
+    useState<GenerationHistoryItem[]>([]);
+
+  const [
+    selectedHistoryItem,
+    setSelectedHistoryItem,
+  ] = useState<GenerationHistoryItem | null>(null);
+
+  const [isHistoryLoading, setIsHistoryLoading] =
+    useState(true);
+
+  const [historyError, setHistoryError] =
+    useState("");
+
   useEffect(() => {
     if (!loading && !user) {
       router.replace("/login");
     }
   }, [loading, user, router]);
+
+  // Load history — declared before any early return so hook order
+  // stays identical across every render.
+  useEffect(() => {
+    if (!user) {
+      setHistoryItems([]);
+      setIsHistoryLoading(false);
+      setHistoryError("");
+      return;
+    }
+
+    let isActive = true;
+
+    async function loadHistory() {
+      try {
+        setIsHistoryLoading(true);
+        setHistoryError("");
+
+        const items = await getGenerationHistory(
+          user.uid,
+          8
+        );
+
+        if (isActive) {
+          setHistoryItems(items);
+        }
+      } catch (error) {
+        console.error(
+          "History loading failed:",
+          error
+        );
+
+        if (isActive) {
+          setHistoryError(
+            error instanceof Error
+              ? error.message
+              : "Failed to load history."
+          );
+        }
+      } finally {
+        if (isActive) {
+          setIsHistoryLoading(false);
+        }
+      }
+    }
+
+    void loadHistory();
+
+    return () => {
+      isActive = false;
+    };
+  }, [user]);
 
   function handleTargetSceneSelect(
     file: File | null
@@ -412,354 +483,386 @@ export default function DashboardPage() {
         </div>
       </header>
 
-      <section className="mx-auto max-w-5xl px-6 py-14">
-        <div className="mb-8 text-center">
-          <p className="text-sm font-medium uppercase tracking-[0.25em] text-blue-400">
-            Step 1
-          </p>
+      <div className="grid min-h-[calc(100vh-73px)] lg:grid-cols-[280px_1fr]">
+        <div className="hidden lg:block">
+          {historyError && (
+            <p className="m-3 rounded-xl border border-red-500/20 bg-red-500/10 p-3 text-xs text-red-300">
+              {historyError}
+            </p>
+          )}
 
-          <h2 className="mt-3 text-3xl font-bold sm:text-4xl">
-            Upload your images
-          </h2>
-
-          <p className="mx-auto mt-3 max-w-2xl text-slate-400">
-            Upload a target scene and a person
-            reference. Both are uploaded securely
-            to Cloudinary.
-          </p>
+          <HistorySidebar
+            items={historyItems}
+            isLoading={isHistoryLoading}
+            selectedId={
+              selectedHistoryItem?.id ?? null
+            }
+            onSelect={setSelectedHistoryItem}
+          />
         </div>
 
-        <div className="grid gap-8 lg:grid-cols-2">
-          {/* Image 1 */}
-          <section className="rounded-[2rem] border border-white/10 bg-white/[0.04] p-5 shadow-2xl sm:p-7">
-            <div className="mb-5">
-              <p className="text-sm font-medium uppercase tracking-[0.2em] text-blue-400">
-                Image 1
-              </p>
-
-              <h3 className="mt-2 text-2xl font-bold">
-                Target Scene and Style
-              </h3>
-
-              <p className="mt-2 text-sm leading-6 text-slate-400">
-                Upload the image whose pose, outfit,
-                background, lighting, composition and
-                photographic mood you want to recreate.
-              </p>
-            </div>
-
-            <UploadZone
-              label="Upload Target Scene"
-              description="This image controls the pose, clothing style, background, lighting and visual treatment."
-              disabled={targetUpload.isUploading}
-              onFileSelect={handleTargetSceneSelect}
+        <div className="min-w-0 px-5 py-8 sm:px-8">
+          {selectedHistoryItem ? (
+            <HistoryDetail
+              item={selectedHistoryItem}
+              onClose={() =>
+                setSelectedHistoryItem(null)
+              }
             />
+          ) : (
+            <>
+              <section className="mx-auto max-w-5xl px-6 py-14">
+                <div className="mb-8 text-center">
+                  <p className="text-sm font-medium uppercase tracking-[0.25em] text-blue-400">
+                    Step 1
+                  </p>
 
-            {targetSceneFile && (
-              <button
-                type="button"
-                onClick={handleTargetSceneUpload}
-                disabled={
-                  targetUpload.isUploading ||
-                  Boolean(targetSceneImageUrl)
-                }
-                className="mt-5 flex w-full items-center justify-center gap-2 rounded-xl bg-blue-500 px-5 py-3.5 font-semibold text-white transition hover:bg-blue-400 disabled:cursor-not-allowed disabled:opacity-50"
-              >
-                {targetUpload.isUploading
-                  ? "Uploading Image 1..."
-                  : targetSceneImageUrl
-                    ? "Image 1 Uploaded"
-                    : "Upload Target Scene"}
-              </button>
-            )}
+                  <h2 className="mt-3 text-3xl font-bold sm:text-4xl">
+                    Upload your images
+                  </h2>
 
-            {targetUpload.isUploading && (
-              <UploadProgress
-                progress={targetUpload.uploadProgress}
-              />
-            )}
-
-            {targetUpload.uploadError && (
-              <UploadError
-                message={targetUpload.uploadError}
-              />
-            )}
-
-            {targetSceneImageUrl && (
-              <UploadSuccess
-                title="Target scene uploaded"
-                description="Image 1 is ready for AI detection."
-              />
-            )}
-
-            {targetSceneImageUrl && (
-              <button
-                type="button"
-                onClick={handleDetection}
-                disabled={
-                  isDetecting ||
-                  isGenerating
-                }
-                className="mt-5 flex w-full items-center justify-center gap-2 rounded-xl bg-violet-500 px-5 py-3.5 font-semibold text-white transition hover:bg-violet-400 disabled:cursor-not-allowed disabled:opacity-50"
-              >
-                {isDetecting ? (
-                  <>
-                    <LoaderCircle className="h-5 w-5 animate-spin" />
-                    Detecting image...
-                  </>
-                ) : (
-                  <>
-                    <ScanSearch className="h-5 w-5" />
-                    Detect AI Image
-                  </>
-                )}
-              </button>
-            )}
-
-            {detectionError && (
-              <UploadError message={detectionError} />
-            )}
-
-            {detectionResult && (
-              <div className="mt-6 rounded-2xl border border-white/10 bg-white/[0.04] p-5">
-                <div className="flex items-center justify-between gap-4">
-                  <div>
-                    <p className="text-sm text-slate-400">
-                      Detection result
-                    </p>
-
-                    <h4 className="mt-1 text-xl font-semibold">
-                      {detectionResult.label}
-                    </h4>
-                  </div>
-
-                  <p className="text-2xl font-bold">
-                    {confidencePercentage}%
+                  <p className="mx-auto mt-3 max-w-2xl text-slate-400">
+                    Upload a target scene and a person
+                    reference. Both are uploaded securely
+                    to Cloudinary.
                   </p>
                 </div>
 
-                <div className="mt-4 h-3 overflow-hidden rounded-full bg-white/10">
-                  <div
-                    className="h-full rounded-full bg-violet-500 transition-all duration-500"
-                    style={{
-                      width: `${confidencePercentage}%`,
-                    }}
-                  />
+                <div className="grid gap-8 lg:grid-cols-2">
+                  {/* Image 1 */}
+                  <section className="rounded-[2rem] border border-white/10 bg-white/[0.04] p-5 shadow-2xl sm:p-7">
+                    <div className="mb-5">
+                      <p className="text-sm font-medium uppercase tracking-[0.2em] text-blue-400">
+                        Image 1
+                      </p>
+
+                      <h3 className="mt-2 text-2xl font-bold">
+                        Target Scene and Style
+                      </h3>
+
+                      <p className="mt-2 text-sm leading-6 text-slate-400">
+                        Upload the image whose pose, outfit,
+                        background, lighting, composition and
+                        photographic mood you want to recreate.
+                      </p>
+                    </div>
+
+                    <UploadZone
+                      label="Upload Target Scene"
+                      description="This image controls the pose, clothing style, background, lighting and visual treatment."
+                      disabled={targetUpload.isUploading}
+                      onFileSelect={handleTargetSceneSelect}
+                    />
+
+                    {targetSceneFile && (
+                      <button
+                        type="button"
+                        onClick={handleTargetSceneUpload}
+                        disabled={
+                          targetUpload.isUploading ||
+                          Boolean(targetSceneImageUrl)
+                        }
+                        className="mt-5 flex w-full items-center justify-center gap-2 rounded-xl bg-blue-500 px-5 py-3.5 font-semibold text-white transition hover:bg-blue-400 disabled:cursor-not-allowed disabled:opacity-50"
+                      >
+                        {targetUpload.isUploading
+                          ? "Uploading Image 1..."
+                          : targetSceneImageUrl
+                            ? "Image 1 Uploaded"
+                            : "Upload Target Scene"}
+                      </button>
+                    )}
+
+                    {targetUpload.isUploading && (
+                      <UploadProgress
+                        progress={targetUpload.uploadProgress}
+                      />
+                    )}
+
+                    {targetUpload.uploadError && (
+                      <UploadError
+                        message={targetUpload.uploadError}
+                      />
+                    )}
+
+                    {targetSceneImageUrl && (
+                      <UploadSuccess
+                        title="Target scene uploaded"
+                        description="Image 1 is ready for AI detection."
+                      />
+                    )}
+
+                    {targetSceneImageUrl && (
+                      <button
+                        type="button"
+                        onClick={handleDetection}
+                        disabled={
+                          isDetecting ||
+                          isGenerating
+                        }
+                        className="mt-5 flex w-full items-center justify-center gap-2 rounded-xl bg-violet-500 px-5 py-3.5 font-semibold text-white transition hover:bg-violet-400 disabled:cursor-not-allowed disabled:opacity-50"
+                      >
+                        {isDetecting ? (
+                          <>
+                            <LoaderCircle className="h-5 w-5 animate-spin" />
+                            Detecting image...
+                          </>
+                        ) : (
+                          <>
+                            <ScanSearch className="h-5 w-5" />
+                            Detect AI Image
+                          </>
+                        )}
+                      </button>
+                    )}
+
+                    {detectionError && (
+                      <UploadError message={detectionError} />
+                    )}
+
+                    {detectionResult && (
+                      <div className="mt-6 rounded-2xl border border-white/10 bg-white/[0.04] p-5">
+                        <div className="flex items-center justify-between gap-4">
+                          <div>
+                            <p className="text-sm text-slate-400">
+                              Detection result
+                            </p>
+
+                            <h4 className="mt-1 text-xl font-semibold">
+                              {detectionResult.label}
+                            </h4>
+                          </div>
+
+                          <p className="text-2xl font-bold">
+                            {confidencePercentage}%
+                          </p>
+                        </div>
+
+                        <div className="mt-4 h-3 overflow-hidden rounded-full bg-white/10">
+                          <div
+                            className="h-full rounded-full bg-violet-500 transition-all duration-500"
+                            style={{
+                              width: `${confidencePercentage}%`,
+                            }}
+                          />
+                        </div>
+
+                        <div className="mt-5 grid gap-3 sm:grid-cols-2">
+                          <div className="rounded-xl bg-slate-900/70 p-4">
+                            <p className="text-sm text-slate-400">
+                              AI confidence
+                            </p>
+
+                            <p className="mt-1 text-lg font-semibold">
+                              {confidencePercentage}%
+                            </p>
+                          </div>
+
+                          <div className="rounded-xl bg-slate-900/70 p-4">
+                            <p className="text-sm text-slate-400">
+                              Real confidence
+                            </p>
+
+                            <p className="mt-1 text-lg font-semibold">
+                              {realConfidencePercentage}%
+                            </p>
+                          </div>
+                        </div>
+
+                        <p className="mt-4 text-sm text-slate-400">
+                          This result is an estimate and
+                          should not be considered
+                          definitive proof.
+                        </p>
+                      </div>
+                    )}
+                  </section>
+
+                  {/* Image 2 */}
+                  <section className="rounded-[2rem] border border-white/10 bg-white/[0.04] p-5 shadow-2xl sm:p-7">
+                    <div className="mb-5">
+                      <p className="text-sm font-medium uppercase tracking-[0.2em] text-violet-400">
+                        Image 2
+                      </p>
+
+                      <h3 className="mt-2 text-2xl font-bold">
+                        Person Reference
+                      </h3>
+
+                      <p className="mt-2 text-sm leading-6 text-slate-400">
+                        Upload the person who should appear in the
+                        final image. This image provides the face,
+                        hairstyle and visible appearance reference.
+                      </p>
+                    </div>
+
+                    <UploadZone
+                      label="Upload Person Reference"
+                      description="This person will become the subject in the final generated image."
+                      disabled={personUpload.isUploading}
+                      onFileSelect={handlePersonReferenceSelect}
+                    />
+
+                    {personReferenceFile && (
+                      <button
+                        type="button"
+                        onClick={handlePersonReferenceUpload}
+                        disabled={
+                          personUpload.isUploading ||
+                          Boolean(personReferenceImageUrl)
+                        }
+                        className="mt-5 flex w-full items-center justify-center gap-2 rounded-xl bg-violet-500 px-5 py-3.5 font-semibold text-white transition hover:bg-violet-400 disabled:cursor-not-allowed disabled:opacity-50"
+                      >
+                        {personUpload.isUploading
+                          ? "Uploading Image 2..."
+                          : personReferenceImageUrl
+                            ? "Image 2 Uploaded"
+                            : "Upload Person Reference"}
+                      </button>
+                    )}
+
+                    {personUpload.isUploading && (
+                      <UploadProgress
+                        progress={personUpload.uploadProgress}
+                      />
+                    )}
+
+                    {personUpload.uploadError && (
+                      <UploadError
+                        message={personUpload.uploadError}
+                      />
+                    )}
+
+                    {personReferenceImageUrl && (
+                      <UploadSuccess
+                        title="Person reference uploaded"
+                        description="Image 2 is ready for prompt generation."
+                      />
+                    )}
+                  </section>
                 </div>
 
-                <div className="mt-5 grid gap-3 sm:grid-cols-2">
-                  <div className="rounded-xl bg-slate-900/70 p-4">
-                    <p className="text-sm text-slate-400">
-                      AI confidence
+                {detectionResult && (
+                  <div className="mt-8 rounded-2xl border border-white/10 bg-white/[0.04] p-5">
+                    <p className="text-sm font-medium uppercase tracking-[0.2em] text-violet-400">
+                      Step 2
                     </p>
 
-                    <p className="mt-1 text-lg font-semibold">
-                      {confidencePercentage}%
+                    <h3 className="mt-2 text-xl font-semibold">
+                      Select a generation model
+                    </h3>
+
+                    <p className="mt-2 text-sm text-slate-400">
+                      The generated prompt will be
+                      optimized for the selected model.
                     </p>
+
+                    <select
+                      value={selectedModel ?? ""}
+                      onChange={(event) => {
+                        setSelectedModel(
+                          event.target.value
+                            ? (event.target
+                                .value as ImageGenerationModel)
+                            : null
+                        );
+
+                        setGenerationError("");
+                        setGeneratedPrompt("");
+                      }}
+                      disabled={isGenerating}
+                      className="mt-4 w-full rounded-xl border border-white/10 bg-slate-900 px-4 py-3 text-white outline-none focus:border-violet-500 disabled:opacity-50"
+                    >
+                      <option value="">
+                        Select a model
+                      </option>
+
+                      <option value="gemini">
+                        Google Gemini
+                      </option>
+
+                      <option value="midjourney">
+                        Midjourney
+                      </option>
+
+                      <option value="dall-e">
+                        DALL-E
+                      </option>
+
+                      <option value="stable-diffusion">
+                        Stable Diffusion
+                      </option>
+                    </select>
+
+                    <button
+                      type="button"
+                      onClick={handleGeneratePrompt}
+                      disabled={
+                        isGenerating ||
+                        !targetSceneImageUrl ||
+                        !personReferenceImageUrl ||
+                        !selectedModel
+                      }
+                      className="mt-5 flex w-full items-center justify-center gap-2 rounded-xl bg-purple-600 px-5 py-3.5 font-semibold text-white transition hover:bg-purple-500 disabled:cursor-not-allowed disabled:opacity-50"
+                    >
+                      {isGenerating ? (
+                        <>
+                          <span className="h-5 w-5 animate-spin rounded-full border-2 border-white/30 border-t-white" />
+                          Generating prompt...
+                        </>
+                      ) : (
+                        "Generate Prompt"
+                      )}
+                    </button>
                   </div>
+                )}
 
-                  <div className="rounded-xl bg-slate-900/70 p-4">
-                    <p className="text-sm text-slate-400">
-                      Real confidence
-                    </p>
+                {generationError && (
+                  <p className="mt-5 rounded-xl border border-red-500/20 bg-red-500/10 p-4 text-sm text-red-300">
+                    {generationError}
+                  </p>
+                )}
 
-                    <p className="mt-1 text-lg font-semibold">
-                      {realConfidencePercentage}%
-                    </p>
+                {generatedPrompt && (
+                  <div className="mt-6 rounded-2xl border border-white/10 bg-white/[0.04] p-5">
+                    <h3 className="text-lg font-semibold">
+                      Generated Prompt
+                    </h3>
+
+                    <textarea
+                      value={generatedPrompt}
+                      onChange={(event) =>
+                        setGeneratedPrompt(
+                          event.target.value
+                        )
+                      }
+                      rows={8}
+                      className="mt-4 w-full resize-y rounded-xl border border-white/10 bg-slate-900 p-4 text-sm leading-6 text-white outline-none focus:border-violet-500"
+                    />
+
+                    <button
+                      type="button"
+                      onClick={handleCopyPrompt}
+                      className="mt-4 flex items-center gap-2 rounded-xl bg-violet-500 px-5 py-3 font-semibold text-white transition hover:bg-violet-400"
+                    >
+                      {copySuccess ? (
+                        <>
+                          <CheckCircle2 className="h-5 w-5" />
+                          Copied
+                        </>
+                      ) : (
+                        <>
+                          <Clipboard className="h-5 w-5" />
+                          Copy Prompt
+                        </>
+                      )}
+                    </button>
                   </div>
-                </div>
-
-                <p className="mt-4 text-sm text-slate-400">
-                  This result is an estimate and
-                  should not be considered
-                  definitive proof.
-                </p>
-              </div>
-            )}
-          </section>
-
-          {/* Image 2 */}
-          <section className="rounded-[2rem] border border-white/10 bg-white/[0.04] p-5 shadow-2xl sm:p-7">
-            <div className="mb-5">
-              <p className="text-sm font-medium uppercase tracking-[0.2em] text-violet-400">
-                Image 2
-              </p>
-
-              <h3 className="mt-2 text-2xl font-bold">
-                Person Reference
-              </h3>
-
-              <p className="mt-2 text-sm leading-6 text-slate-400">
-                Upload the person who should appear in the
-                final image. This image provides the face,
-                hairstyle and visible appearance reference.
-              </p>
-            </div>
-
-            <UploadZone
-              label="Upload Person Reference"
-              description="This person will become the subject in the final generated image."
-              disabled={personUpload.isUploading}
-              onFileSelect={handlePersonReferenceSelect}
-            />
-
-            {personReferenceFile && (
-              <button
-                type="button"
-                onClick={handlePersonReferenceUpload}
-                disabled={
-                  personUpload.isUploading ||
-                  Boolean(personReferenceImageUrl)
-                }
-                className="mt-5 flex w-full items-center justify-center gap-2 rounded-xl bg-violet-500 px-5 py-3.5 font-semibold text-white transition hover:bg-violet-400 disabled:cursor-not-allowed disabled:opacity-50"
-              >
-                {personUpload.isUploading
-                  ? "Uploading Image 2..."
-                  : personReferenceImageUrl
-                    ? "Image 2 Uploaded"
-                    : "Upload Person Reference"}
-              </button>
-            )}
-
-            {personUpload.isUploading && (
-              <UploadProgress
-                progress={personUpload.uploadProgress}
-              />
-            )}
-
-            {personUpload.uploadError && (
-              <UploadError
-                message={personUpload.uploadError}
-              />
-            )}
-
-            {personReferenceImageUrl && (
-              <UploadSuccess
-                title="Person reference uploaded"
-                description="Image 2 is ready for prompt generation."
-              />
-            )}
-          </section>
+                )}
+              </section>
+            </>
+          )}
         </div>
-
-        {detectionResult && (
-          <div className="mt-8 rounded-2xl border border-white/10 bg-white/[0.04] p-5">
-            <p className="text-sm font-medium uppercase tracking-[0.2em] text-violet-400">
-              Step 2
-            </p>
-
-            <h3 className="mt-2 text-xl font-semibold">
-              Select a generation model
-            </h3>
-
-            <p className="mt-2 text-sm text-slate-400">
-              The generated prompt will be
-              optimized for the selected model.
-            </p>
-
-            <select
-              value={selectedModel ?? ""}
-              onChange={(event) => {
-                setSelectedModel(
-                  event.target.value
-                    ? (event.target
-                        .value as ImageGenerationModel)
-                    : null
-                );
-
-                setGenerationError("");
-                setGeneratedPrompt("");
-              }}
-              disabled={isGenerating}
-              className="mt-4 w-full rounded-xl border border-white/10 bg-slate-900 px-4 py-3 text-white outline-none focus:border-violet-500 disabled:opacity-50"
-            >
-              <option value="">
-                Select a model
-              </option>
-
-              <option value="gemini">
-                Google Gemini
-              </option>
-
-              <option value="midjourney">
-                Midjourney
-              </option>
-
-              <option value="dall-e">
-                DALL-E
-              </option>
-
-              <option value="stable-diffusion">
-                Stable Diffusion
-              </option>
-            </select>
-
-            <button
-              type="button"
-              onClick={handleGeneratePrompt}
-              disabled={
-                isGenerating ||
-                !targetSceneImageUrl ||
-                !personReferenceImageUrl ||
-                !selectedModel
-              }
-              className="mt-5 flex w-full items-center justify-center gap-2 rounded-xl bg-purple-600 px-5 py-3.5 font-semibold text-white transition hover:bg-purple-500 disabled:cursor-not-allowed disabled:opacity-50"
-            >
-              {isGenerating ? (
-                <>
-                  <span className="h-5 w-5 animate-spin rounded-full border-2 border-white/30 border-t-white" />
-                  Generating prompt...
-                </>
-              ) : (
-                "Generate Prompt"
-              )}
-            </button>
-          </div>
-        )}
-
-        {generationError && (
-          <p className="mt-5 rounded-xl border border-red-500/20 bg-red-500/10 p-4 text-sm text-red-300">
-            {generationError}
-          </p>
-        )}
-
-        {generatedPrompt && (
-          <div className="mt-6 rounded-2xl border border-white/10 bg-white/[0.04] p-5">
-            <h3 className="text-lg font-semibold">
-              Generated Prompt
-            </h3>
-
-            <textarea
-              value={generatedPrompt}
-              onChange={(event) =>
-                setGeneratedPrompt(
-                  event.target.value
-                )
-              }
-              rows={8}
-              className="mt-4 w-full resize-y rounded-xl border border-white/10 bg-slate-900 p-4 text-sm leading-6 text-white outline-none focus:border-violet-500"
-            />
-
-            <button
-              type="button"
-              onClick={handleCopyPrompt}
-              className="mt-4 flex items-center gap-2 rounded-xl bg-violet-500 px-5 py-3 font-semibold text-white transition hover:bg-violet-400"
-            >
-              {copySuccess ? (
-                <>
-                  <CheckCircle2 className="h-5 w-5" />
-                  Copied
-                </>
-              ) : (
-                <>
-                  <Clipboard className="h-5 w-5" />
-                  Copy Prompt
-                </>
-              )}
-            </button>
-          </div>
-        )}
-      </section>
+      </div>
     </main>
   );
 }
